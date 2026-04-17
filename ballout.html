@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Chain Jam: Master Architect v5.0 (Library + Import/Export)</title>
+    <style>
+        body { background: #0a0a0a; color: white; font-family: 'Segoe UI', sans-serif; display: flex; flex-direction: column; align-items: center; margin: 0; padding: 15px; overflow: hidden; }
+        .header { text-align: center; margin-bottom: 10px; min-height: 80px; }
+        .main-layout { display: flex; gap: 20px; background: #1a1a1a; padding: 20px; border-radius: 15px; box-shadow: 0 10px 50px rgba(0,0,0,0.8); border: 1px solid #333; height: 85vh; }
+        
+        /* Sol Panel - Araçlar */
+        .toolbar { display: flex; flex-direction: column; gap: 8px; width: 240px; overflow-y: auto; padding-right: 12px; border-right: 1px solid #333; }
+        
+        /* Sağ Panel - Kütüphane */
+        .level-manager { display: flex; flex-direction: column; gap: 8px; width: 180px; overflow-y: auto; padding-left: 12px; border-left: 1px solid #333; }
+        
+        canvas { background: #111; border: 3px solid #444; border-radius: 8px; cursor: crosshair; touch-action: none; }
+        
+        .tool-btn { padding: 8px 12px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; text-align: left; display: flex; align-items: center; gap: 10px; color: white; transition: 0.2s; font-size: 0.8em; }
+        .tool-btn.active { outline: 2px solid #fff; background: #444 !important; }
+        
+        .panel { background: #262626; padding: 10px; border-radius: 8px; border: 1px solid #3d3d3d; display: flex; flex-direction: column; gap: 5px; }
+        
+        .play-btn { background: #27ae60 !important; margin-top: 5px; justify-content: center; }
+        .save-btn { background: #2980b9 !important; font-size: 0.75em; justify-content: center; }
+        .load-btn { background: #8e44ad !important; font-size: 0.75em; justify-content: center; }
+        .lib-btn { background: #f39c12 !important; font-size: 0.75em; justify-content: center; }
+
+        .level-item { background: #333; padding: 8px; border-radius: 4px; font-size: 0.75em; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+        .level-item:hover { background: #444; }
+        .delete-lvl { color: #ff3b30; font-weight: bold; padding: 0 5px; cursor: pointer; }
+
+        .toolbar::-webkit-scrollbar, .level-manager::-webkit-scrollbar { width: 5px; }
+        .toolbar::-webkit-scrollbar-thumb, .level-manager::-webkit-scrollbar-thumb { background: #444; border-radius: 10px; }
+
+        .mode-tag { padding: 4px 12px; border-radius: 15px; background: #f1c40f; color: #000; font-weight: bold; font-size: 0.7em; text-transform: uppercase; }
+        .dot-icon { width: 12px; height: 12px; border-radius: 50%; border: 1px solid white; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h2 style="margin:0 0 5px 0; letter-spacing: 1px;">CHAIN JAM ARCHITECT <span style="color: #2980b9;">v5.0</span></h2>
+    <div id="game-timer" style="font-size: 2em; font-weight: bold; font-family: monospace; color: #f1c40f; display:none">00:00</div>
+    <div id="mode-text" class="mode-tag">TASARIM MODU</div>
+</div>
+
+<div class="main-layout">
+    <div class="toolbar">
+        <div class="panel">
+            <span style="font-size: 0.7em; color: #888;">DIŞA AKTAR / İÇE AKTAR</span>
+            <button class="tool-btn save-btn" onclick="exportCode()">KODU KOPYALA</button>
+            <button class="tool-btn load-btn" onclick="importCode()">KODLA YÜKLE</button>
+        </div>
+
+        <div class="panel">
+            <span style="font-size: 0.7em; color: #888;">TARAYICI HAFIZASI</span>
+            <button class="tool-btn lib-btn" onclick="saveToLibrary()">KÜTÜPHANEYE EKLE</button>
+        </div>
+
+        <div class="panel" id="config-timer">
+            <label style="font-size: 0.7em; color: #bbb;">SÜRE: <span id="timePreview" style="color:#f1c40f">60s</span></label>
+            <input type="range" id="timeSlider" min="10" max="300" value="60" oninput="updateTimePreview(this.value)">
+        </div>
+
+        <button class="tool-btn active" id="wallTool" onclick="setTool('wall', null, this)" style="background: #444;">DUVAR</button>
+        <div id="color-list" style="display:flex; flex-direction:column; gap:4px;"></div>
+        <button class="tool-btn" style="background:#c0392b" onclick="setTool('erase', null, this)">SİLİCİ</button>
+        <button class="tool-btn play-btn" id="toggleBtn" onclick="toggleMode()">OYUNU BAŞLAT</button>
+    </div>
+
+    <canvas id="gameCanvas" width="600" height="600"></canvas>
+
+    <div class="level-manager">
+        <h4 style="margin: 0 0 5px 0; font-size: 0.8em; color: #777;">KÜTÜPHANE</h4>
+        <div id="saved-levels-list" style="display:flex; flex-direction:column; gap:5px;"></div>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const GRID_SIZE = 60;
+const GRID_COUNT = 10;
+
+let isEditMode = true;
+let selectedTool = { type: 'wall', color: null };
+let board = Array(GRID_COUNT).fill().map(() => Array(GRID_COUNT).fill(null));
+let exits = {}; 
+let activeChains = [];
+let selectedChain = null;
+let activeEnd = "head"; 
+let maxSeconds = 60, secondsLeft = 60, timerObj = null, gameRunning = false;
+
+const COLORS = [
+    { hex: '#FF3B30', name: 'Kırmızı' }, { hex: '#007AFF', name: 'Mavi' },
+    { hex: '#4CD964', name: 'Yeşil' }, { hex: '#FFCC00', name: 'Sarı' },
+    { hex: '#AF52DE', name: 'Mor' }, { hex: '#FF9500', name: 'Turuncu' },
+    { hex: '#5AC8FA', name: 'Cyan' }, { hex: '#FF2D55', name: 'Pembe' }
+];
+
+const colorList = document.getElementById('color-list');
+COLORS.forEach(c => {
+    const bD = document.createElement('button');
+    bD.className = 'tool-btn'; bD.style.background = c.hex;
+    bD.innerHTML = `<span class="dot-icon" style="background:white"></span> ${c.name}`;
+    bD.onclick = (e) => { setTool('dot', c.hex, e.currentTarget); };
+    colorList.appendChild(bD);
+
+    const bE = document.createElement('button');
+    bE.className = 'tool-btn'; bE.style.background = c.hex; bE.style.opacity = "0.7";
+    bE.innerHTML = `<span style="border:1px solid white; width:10px; height:10px; display:inline-block; border-radius:2px"></span> KAPI`;
+    bE.onclick = (e) => { setTool('exit', c.hex, e.currentTarget); };
+    colorList.appendChild(bE);
+});
+
+function setTool(type, color, el) {
+    selectedTool = { type, color };
+    document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+    if(el) el.classList.add('active');
+}
+
+function updateTimePreview(v) {
+    maxSeconds = parseInt(v);
+    document.getElementById('timePreview').innerText = v + "s";
+}
+
+function getPos(e) {
+    const r = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / r.width;
+    const scaleY = canvas.height / r.height;
+    return {
+        gx: Math.floor(((e.clientX - r.left) * scaleX) / GRID_SIZE),
+        gy: Math.floor(((e.clientY - r.top) * scaleY) / GRID_SIZE)
+    };
+}
+
+canvas.addEventListener('mousedown', e => {
+    const {gx, gy} = getPos(e);
+    if (gx < 0 || gx >= GRID_COUNT || gy < 0 || gy >= GRID_COUNT) return;
+    if (isEditMode) {
+        if (selectedTool.type === 'erase') {
+            board[gy][gx] = null;
+            Object.keys(exits).forEach(k => { if(exits[k].gx === gx && exits[k].gy === gy) delete exits[k]; });
+        } else if (selectedTool.type === 'wall') board[gy][gx] = 'wall';
+        else if (selectedTool.type === 'dot') board[gy][gx] = { type: 'dot', color: selectedTool.color };
+        else if (selectedTool.type === 'exit') exits[selectedTool.color] = { gx, gy };
+    } else if (gameRunning) {
+        activeChains.forEach(c => {
+            const h = c.nodes[0], t = c.nodes[c.nodes.length-1];
+            if(h.gx === gx && h.gy === gy) { selectedChain = c; activeEnd = "head"; }
+            else if(t.gx === gx && t.gy === gy) { selectedChain = c; activeEnd = "tail"; }
+        });
+    }
+});
+
+window.addEventListener('mousemove', e => {
+    if (isEditMode || !selectedChain || !gameRunning) return;
+    const {gx, gy} = getPos(e);
+    const node = activeEnd === "head" ? selectedChain.nodes[0] : selectedChain.nodes[selectedChain.nodes.length-1];
+    if((gx !== node.gx || gy !== node.gy) && (Math.abs(gx-node.gx) + Math.abs(gy-node.gy) === 1)) {
+        if(isFree(gx, gy)) {
+            const old = selectedChain.nodes.map(n => ({gx: n.gx, gy: n.gy}));
+            if(activeEnd === "head") {
+                for(let i=selectedChain.nodes.length-1; i>0; i--) { selectedChain.nodes[i].gx = old[i-1].gx; selectedChain.nodes[i].gy = old[i-1].gy; }
+                selectedChain.nodes[0].gx = gx; selectedChain.nodes[0].gy = gy;
+            } else {
+                for(let i=0; i<selectedChain.nodes.length-1; i++) { selectedChain.nodes[i].gx = old[i+1].gx; selectedChain.nodes[i].gy = old[i+1].gy; }
+                selectedChain.nodes[selectedChain.nodes.length-1].gx = gx; selectedChain.nodes[selectedChain.nodes.length-1].gy = gy;
+            }
+            processRules();
+        }
+    }
+});
+
+function isFree(gx, gy) {
+    if(gx < 0 || gx >= GRID_COUNT || gy < 0 || gy >= GRID_COUNT || board[gy][gx] === 'wall') return false;
+    let hit = false;
+    activeChains.forEach(c => c.nodes.forEach(n => { if(n.gx === gx && n.gy === gy) hit = true; }));
+    return !hit;
+}
+
+function processRules() {
+    const head = selectedChain.nodes[0], tail = selectedChain.nodes[selectedChain.nodes.length-1];
+    activeChains.forEach((other, idx) => {
+        if(other === selectedChain || other.color !== selectedChain.color) return;
+        const oH = other.nodes[0], oT = other.nodes[other.nodes.length-1];
+        let curr = activeEnd === "head" ? head : tail;
+        if(Math.abs(curr.gx-oH.gx)+Math.abs(curr.gy-oH.gy) === 1 || Math.abs(curr.gx-oT.gx)+Math.abs(curr.gy-oT.gy) === 1) {
+            if(activeEnd === "head") selectedChain.nodes = [...other.nodes, ...selectedChain.nodes];
+            else selectedChain.nodes = [...selectedChain.nodes, ...other.nodes];
+            activeChains.splice(idx, 1);
+        }
+    });
+    const ex = exits[selectedChain.color];
+    const total = board.flat().filter(c => c && c.color === selectedChain.color).length;
+    const currentNodes = selectedChain.nodes.length;
+    if(ex && currentNodes === total) {
+        if((head.gx === ex.gx && head.gy === ex.gy) || (tail.gx === ex.gx && tail.gy === ex.gy)) {
+            activeChains = activeChains.filter(c => c !== selectedChain); selectedChain = null;
+            if(activeChains.length === 0) finish(true);
+        }
+    }
+}
+
+// IMPORT / EXPORT
+function exportCode() {
+    const data = { b: board, e: exits, t: maxSeconds };
+    const code = btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+    const dummy = document.createElement("textarea");
+    document.body.appendChild(dummy);
+    dummy.value = code;
+    dummy.select();
+    document.execCommand("copy");
+    document.body.removeChild(dummy);
+    alert("Level kodu kopyalandı! Bu kodu bir metin belgesine yapıştırıp saklayabilirsin.");
+}
+
+function importCode() {
+    const code = prompt("Level kodunu buraya yapıştır:");
+    if(!code) return;
+    try {
+        const data = JSON.parse(decodeURIComponent(escape(atob(code))));
+        board = data.b; exits = data.e; maxSeconds = data.t;
+        updateTimePreview(maxSeconds);
+        document.getElementById("timeSlider").value = maxSeconds;
+        alert("Level yüklendi!");
+    } catch(e) { alert("Hata: Geçersiz kod!"); }
+}
+
+// LIBRARY
+function saveToLibrary() {
+    const name = prompt("Kütüphane için isim ver:", "Bölüm_" + Date.now().toString().slice(-3));
+    if(!name) return;
+    const data = { b: board, e: exits, t: maxSeconds };
+    localStorage.setItem("CJ_" + name, JSON.stringify(data));
+    loadLibrary();
+}
+
+function loadLibrary() {
+    const list = document.getElementById("saved-levels-list");
+    list.innerHTML = "";
+    Object.keys(localStorage).filter(k => k.startsWith("CJ_")).forEach(k => {
+        const name = k.replace("CJ_", "");
+        const div = document.createElement("div");
+        div.className = "level-item";
+        div.innerHTML = `<span>${name}</span><span class="delete-lvl" onclick="deleteLvl('${k}', event)">×</span>`;
+        div.onclick = () => {
+            const data = JSON.parse(localStorage.getItem(k));
+            board = data.b; exits = data.e; maxSeconds = data.t;
+            updateTimePreview(maxSeconds);
+            document.getElementById("timeSlider").value = maxSeconds;
+        };
+        list.appendChild(div);
+    });
+}
+
+function deleteLvl(key, e) {
+    e.stopPropagation();
+    if(confirm("Silinsin mi?")) { localStorage.removeItem(key); loadLibrary(); }
+}
+
+function toggleMode() {
+    isEditMode = !isEditMode;
+    const btn = document.getElementById('toggleBtn');
+    if(!isEditMode) {
+        activeChains = [];
+        for(let y=0; y<GRID_COUNT; y++) for(let x=0; x<GRID_COUNT; x++) 
+            if(board[y][x]?.type === 'dot') activeChains.push({color: board[y][x].color, nodes:[{gx:x, gy:y}]});
+        btn.innerText = "DURDUR / TASARIM";
+        document.getElementById('game-timer').style.display = "block";
+        document.getElementById('mode-text').innerText = "OYUN MODU";
+        gameRunning = true; startCount();
+    } else {
+        clearInterval(timerObj); gameRunning = false;
+        btn.innerText = "OYUNU BAŞLAT";
+        document.getElementById('game-timer').style.display = "none";
+        document.getElementById('mode-text').innerText = "TASARIM MODU";
+    }
+}
+
+function startCount() {
+    secondsLeft = maxSeconds; refreshTimer();
+    timerObj = setInterval(() => {
+        secondsLeft--; refreshTimer();
+        if(secondsLeft <= 0) finish(false);
+    }, 1000);
+}
+
+function refreshTimer() {
+    const m = Math.floor(secondsLeft/60), s = secondsLeft%60;
+    const el = document.getElementById('game-timer');
+    el.innerText = `${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`;
+    el.style.color = secondsLeft < 10 ? "#ff3b30" : "#f1c40f";
+}
+
+function finish(win) {
+    clearInterval(timerObj); gameRunning = false;
+    setTimeout(() => { alert(win ? "BAŞARDIN!" : "ZAMAN DOLDU!"); toggleMode(); }, 100);
+}
+
+window.addEventListener('mouseup', () => selectedChain = null);
+loadLibrary();
+
+function render() {
+    ctx.clearRect(0,0,600,600);
+    ctx.strokeStyle = '#252525';
+    for(let i=0; i<=600; i+=60) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,600); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(600,i); ctx.stroke(); }
+    
+    Object.entries(exits).forEach(([c, p]) => {
+        const total = board.flat().filter(cell => cell && cell.color === c).length;
+        const current = activeChains.find(ch => ch.color === c)?.nodes.length || 0;
+        const open = !isEditMode && current === total && total > 0;
+        
+        ctx.fillStyle = c; ctx.globalAlpha = open ? 0.4 : 0.1; ctx.fillRect(p.gx*60, p.gy*60, 60, 60);
+        ctx.globalAlpha = 1; ctx.strokeStyle = c; ctx.lineWidth = open ? 5 : 2; ctx.strokeRect(p.gx*60+4, p.gy*60+4, 52, 52);
+        
+        ctx.fillStyle = open ? "#fff" : c;
+        ctx.font = "bold 10px Arial"; ctx.textAlign = "center";
+        ctx.fillText(open ? "OPEN" : "CLOSED", p.gx*60+30, p.gy*60+35);
+    });
+
+    if(isEditMode) {
+        for(let y=0; y<10; y++) for(let x=0; x<10; x++) {
+            if(board[y][x] === 'wall') { ctx.fillStyle = '#444'; ctx.fillRect(x*60+2, y*60+2, 56, 56); }
+            else if(board[y][x]?.type === 'dot') { 
+                ctx.beginPath(); ctx.arc(x*60+30, y*60+30, 20, 0, 7); ctx.fillStyle = board[y][x].color; ctx.fill(); 
+            }
+        }
+    } else {
+        activeChains.forEach(c => {
+            if(c.nodes.length > 1) {
+                ctx.beginPath(); ctx.strokeStyle = c.color; ctx.lineWidth = 14; ctx.lineJoin = "round";
+                ctx.moveTo(c.nodes[0].gx*60+30, c.nodes[0].gy*60+30);
+                for(let i=1; i<c.nodes.length; i++) ctx.lineTo(c.nodes[i].gx*60+30, c.nodes[i].gy*60+30);
+                ctx.stroke();
+            }
+            c.nodes.forEach((n, idx) => {
+                ctx.beginPath(); ctx.arc(n.gx*60+30, n.gy*60+30, 26, 0, 7); ctx.fillStyle = c.color; ctx.fill();
+                if(idx === 0 || idx === c.nodes.length-1) { ctx.strokeStyle = "white"; ctx.lineWidth = 3; ctx.stroke(); }
+            });
+        });
+    }
+    requestAnimationFrame(render);
+}
+render();
+</script>
+</body>
+</html>
